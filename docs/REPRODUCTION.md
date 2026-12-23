@@ -134,9 +134,39 @@ archived formulas, but their interpretation has limitations:
   `tripinfo_completed_*` metrics report completed-trip time loss, waiting and
   departure delay separately. They need not equal edge-interval summaries;
   incomplete trips, definitions and rounding differ.
-- This is one fixed seed on one simulator version. It does not establish
-  robustness across SUMO releases, operating systems or seeds, and is not a
-  deployment result.
+- The committed raw evidence is one fixed seed on one simulator version. The seed
+  sweep below repeats it for six seeds. Neither establishes robustness across SUMO
+  releases or against errors in demand and calibration, and neither is a deployment
+  result.
+
+## Seed sweep
+
+`scripts/sumo/seed_sweep.py` reran the twelve scenarios for seeds 42 and 1-5 on
+23 December 2026 (SUMO 1.24.0 from PyPI, Windows, one simulation at a time, original
+thresholds and horizon). All 72 runs cleared their demand. The seed 42 rows equal the
+12 September run in every compared column. Results:
+[`summary.md`](../results/seed-sweep-2026-12-23/summary.md) and
+[`seed_sweep.csv`](../results/seed-sweep-2026-12-23/seed_sweep.csv).
+
+Against the do-nothing run of the same seed:
+
+- edge time loss: `rm` is the lowest of the six strategies in all 6 seeds of both periods;
+- edge time loss plus entry delay: `vsl`, `vsl_rm` and `vsl_up_rm` are higher than
+  do-nothing in all 6 seeds of both periods, and `rm` in all 6 off-peak seeds;
+- not stable on that second measure: `rm` at peak is higher in 5 of 6 seeds, and
+  `vsl_up` is lower in 3 of 6 at peak and 2 of 6 off-peak.
+
+No strategy is lower than do-nothing in every seed once entry delay is counted, so
+this repository does not name a best strategy on that measure.
+
+```bash
+python scripts/sumo/seed_sweep.py            # 72 runs, one at a time (needs SUMO 1.24.0)
+python scripts/sumo/seed_sweep.py --check    # verify the committed tables, no SUMO
+```
+
+The raw XML of seeds 1-5 is not committed. `sweep_manifest.json` records the
+parameters and the hashes of the runner, controls, metrics and inputs, so `--check`
+fails if any of them changes without a new sweep.
 
 ## New result versus the historical claim
 
@@ -175,8 +205,7 @@ recovered code and the rerun:
 - it recommends ramp metering alone. That recommendation rests on edge time
   loss. Adding the departure delay of vehicles held before entry
   (`tripinfo_completed_depart_delay_s`), ramp metering is higher than do-nothing
-  in both periods and upstream VSL is the lowest of the six, in this one-seed
-  rerun. The two rankings are in `comparison.md` and `combined_delay.csv`.
+  in all 6 off-peak seeds and in 5 of 6 peak seeds; see [Seed sweep](#seed-sweep).
 
 ## Regression and CI
 
@@ -190,6 +219,8 @@ python -m unittest discover -s tests -v
 python scripts/sumo/check_run.py results/reproduction-2026-09-12 --require-complete
 # 2b. The documents derived from that summary, regenerated and diffed byte for byte.
 python scripts/sumo/compare_history.py results/reproduction-2026-09-12 --check
+# 2c. The committed seed sweep: tables, seed 42 against 2, code and input hashes.
+python scripts/sumo/seed_sweep.py --check
 
 # 3. Figures, from the committed data only.
 pip install -r requirements.txt && python latex/make_figures.py
@@ -198,7 +229,7 @@ pip install -r requirements.txt && python latex/make_figures.py
 python scripts/sumo/run_scenarios.py --all --end 120 --jobs 2 --vsl-threshold 0.01 --rm-threshold 0.01 --output runs/smoke --compress-xml
 python scripts/sumo/check_run.py runs/smoke
 
-# 5. Full-horizon reruns of the scenarios behind the headline, at the original
+# 5. Full-horizon reruns of three seed 42 scenarios, at the original
 #    thresholds, compared with the committed run (needs SUMO).
 for s in base rm vsl_up; do
   python scripts/sumo/run_scenarios.py --period peak --scenario $s --output runs/full-$s --compress-xml
@@ -217,9 +248,9 @@ activates every controller. **It is a software integration check, not a
 performance experiment**. Group 5 is the result check: it re-simulates peak
 `base`, `rm` and `vsl_up` over the full 5,400 s horizon at the original
 0.15/0.20 thresholds, and `check_rerun.py` requires each to stay within 2% of
-the committed run on edge time loss, departure delay and arrivals, and the
-signs the README states to hold (ramp metering lowers edge time loss but raises
-edge time loss plus departure delay; upstream VSL lowers the latter). On
+the committed run on edge time loss, departure delay and arrivals, and the two
+ramp-metering signs of that seed 42 run to hold (lower edge time loss, higher edge
+time loss plus departure delay). On
 3 November 2026, with the same PyPI build on Windows and on the Linux CI
 runner, those three scenarios matched the committed run exactly. The other nine scenarios are not re-simulated at full length in
 CI.

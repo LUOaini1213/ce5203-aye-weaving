@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare fresh full-horizon runs with the committed rerun, and check the ranking signs.
+"""Compare fresh full-horizon runs with the committed rerun, and check the ramp-metering signs.
 
 `check_run.py` proves the committed evidence is internally consistent; it does
 not simulate anything. This script is the other half: point it at one or more
@@ -10,10 +10,11 @@ it
 * compares each fresh scenario with the same scenario in the committed run, on
   edge time loss, entry (departure) delay and arrivals, and fails if any
   differs by more than `--tolerance-pct`;
-* checks the signs the README states, for every period where the needed
-  scenarios were run: ramp metering lowers edge time loss against base, but
-  raises edge time loss plus entry delay; upstream VSL lowers edge time loss
-  plus entry delay against base.
+* checks the ramp-metering signs the README states, for every period where the
+  needed scenarios were run: ramp metering lowers edge time loss against base,
+  but raises edge time loss plus entry delay. No sign is required of upstream
+  VSL, because its sign changes with the seed (see `seed_sweep.py`); its numbers
+  are still compared with the committed run.
 
     python scripts/sumo/run_scenarios.py --period peak --scenario base --output runs/full-base
     python scripts/sumo/run_scenarios.py --period peak --scenario rm --output runs/full-rm
@@ -101,10 +102,7 @@ def check(runs, reference=REFERENCE, tolerance_pct=2.0):
         up = fresh.get((period, "vsl_up"))
         if up is not None:
             both = 100.0 * (combined(up) / combined(base) - 1)
-            lines.append(f"{period}: upstream VSL vs base  edge + entry {both:+.2f}%")
-            if both >= 0:
-                problems.append(f"{period}: upstream VSL no longer lowers edge time loss plus "
-                                f"entry delay ({both:+.2f}%)")
+            lines.append(f"{period}: upstream VSL vs base  edge + entry {both:+.2f}% (this seed only)")
     return lines, problems
 
 
@@ -121,7 +119,7 @@ def main(argv=None):
         print("FAIL:\n  " + "\n  ".join(problems))
         return 1
     print(f"PASS: every fresh scenario within {args.tolerance_pct}% "
-          "of the committed run, and the stated signs hold")
+          "of the committed run, and the ramp-metering signs hold")
     return 0
 
 

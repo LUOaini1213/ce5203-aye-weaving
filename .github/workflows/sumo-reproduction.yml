@@ -43,6 +43,8 @@ jobs:
             python scripts/sumo/check_run.py "$run" --require-complete
             python scripts/sumo/compare_history.py "$run" --check
           done
+      - name: Verify the committed seed sweep (tables, seed 42 against the rerun, code and input hashes)
+        run: python scripts/sumo/seed_sweep.py --check
       - name: Redraw every report figure
         run: |
           pip install -r requirements.txt

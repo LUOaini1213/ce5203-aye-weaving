@@ -8,9 +8,13 @@ complains. These tests recompute each quoted figure from
 does, and require the resulting text to be present. Change either the CSV or
 the sentence and the suite goes red.
 
+Claims about which strategy beats do-nothing are pinned as whole sentences and
+table rows, name and sign included, against the six-seed sweep.
+
 `latex/data_macros.tex` is covered the same way, by regenerating it.
 """
 import csv
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -18,8 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "latex"))
 sys.path.insert(0, str(ROOT / "scripts" / "counts"))
+sys.path.insert(0, str(ROOT / "scripts" / "sumo"))
 from make_data_macros import load_rows, render, TARGET  # noqa: E402
 from capacity_from_counts import analyse  # noqa: E402
+from seed_sweep import ENTRY, OUTPUT, SEEDS, STRATEGIES, differences, lowest, read_csv  # noqa: E402
 
 MINUS = "−"  # the README uses a real minus sign, not a hyphen
 HISTORICAL = ROOT / "results" / "sumo_12scenarios_results.csv"
@@ -51,6 +57,127 @@ def signed_pct(value, digits):
     return f"{sign}{abs(value):.{digits}f}%"
 
 
+def flat(text):
+    """Collapse line wraps so a sentence can be matched wherever it breaks."""
+    return " ".join(text.split())
+
+
+def span(values):
+    return f"{signed_pct(min(values), 1)} to {signed_pct(max(values), 1)}"
+
+
+def below(values):
+    return sum(v < 0 for v in values)
+
+
+def sweep_claims(rows):
+    """(README section, exact text) for every statement that rests on the seed sweep."""
+    n = len(SEEDS)
+    d = {(p, s, m): differences(rows, p, s, m) for p in ("peak", "offpeak")
+         for s in STRATEGIES for m in ("edge", "edge_plus_entry")}
+    names = {s: f"`{s}`" for s in STRATEGIES}
+    edge_best = {lowest(rows, p, seed, "net_total_timeloss_veh_s") for p in ("peak", "offpeak") for seed in SEEDS}
+    if len(edge_best) != 1:
+        raise AssertionError(f"no single strategy is lowest on edge time loss in every seed: {edge_best}")
+    best = edge_best.pop()
+    always_worse = [s for s in STRATEGIES if s != best
+                    and not below(d["peak", s, "edge_plus_entry"] + d["offpeak", s, "edge_plus_entry"])]
+    if any(below(d[p, s, "edge_plus_entry"]) == n for p in ("peak", "offpeak") for s in STRATEGIES):
+        raise AssertionError("a strategy now beats do-nothing in every seed with entry delay; reword the README")
+    if below(d["offpeak", best, "edge_plus_entry"]):
+        raise AssertionError(f"{best} is no longer worse off-peak in every seed with entry delay")
+    entry = {}
+    for p in ("peak", "offpeak"):
+        delay = {s: {int(r["seed"]): float(r[ENTRY]) for r in rows if r["period"] == p and r["scenario"] == s}
+                 for s in ("base", "rm")}
+        entry[p] = [100 * (delay["rm"][k] / delay["base"][k] - 1) for k in SEEDS]
+    reverse = [str(seed) for i, seed in enumerate(SEEDS)
+               if all(d[p, "vsl_up", "edge_plus_entry"][i] > 0 for p in ("peak", "offpeak"))]
+    claims = [
+        ("first", f"- **Holds in all {n} seeds (42 and 1–5), edge time loss only:** ramp metering ({names[best]}) has "
+                  f"the lowest edge time loss of the six strategies in both periods: {span(d['peak', best, 'edge'])} "
+                  f"against do-nothing at peak, {span(d['offpeak', best, 'edge'])} off-peak."),
+        ("first", f"- **Holds in all {n} seeds, once entry delay is added:** no strategy beats do-nothing in every "
+                  f"seed, in either period. {', '.join(names[s] for s in always_worse[:-1])} and "
+                  f"{names[always_worse[-1]]} are worse than do-nothing in every seed of both periods, and "
+                  f"{names[best]} is worse in every off-peak seed ({span(d['offpeak', best, 'edge_plus_entry'])}):"),
+        ("first", f"- **Does not hold across seeds:** with entry delay added, {names[best]} at peak is worse than "
+                  f"do-nothing in {n - below(d['peak', best, 'edge_plus_entry'])} of {n} seeds "
+                  f"({span(d['peak', best, 'edge_plus_entry'])}), and upstream VSL (`vsl_up`) is better in only "
+                  f"{below(d['peak', 'vsl_up', 'edge_plus_entry'])} of {n} seeds at peak "
+                  f"({span(d['peak', 'vsl_up', 'edge_plus_entry'])}) and "
+                  f"{below(d['offpeak', 'vsl_up', 'edge_plus_entry'])} of {n} off-peak "
+                  f"({span(d['offpeak', 'vsl_up', 'edge_plus_entry'])}). "
+                  "So no best strategy is named on that measure."),
+        ("rest", f"At seed 42 alone `vsl_up` had the lowest edge + entry total in both periods "
+                 f"({signed_pct(d['peak', 'vsl_up', 'edge_plus_entry'][0], 1)} and "
+                 f"{signed_pct(d['offpeak', 'vsl_up', 'edge_plus_entry'][0], 1)}); seeds "
+                 f"{', '.join(reverse[:-1])} and {reverse[-1]} reverse both signs"),
+        ("rest", "Read across a row: only " + " and ".join(
+            names[s] for s in STRATEGIES if below(d["peak", s, "edge"] + d["offpeak", s, "edge"]) == 2 * n)
+         + " lower edge time loss in every seed, and neither keeps that gain in every seed"),
+        ("rest", f"Entry delay under `rm` is higher than under do-nothing in all {n} seeds of both periods "
+                 f"(peak {span(entry['peak'])}, off-peak {span(entry['offpeak'])})."),
+    ]
+    for s in STRATEGIES:
+        cells = [f"lower in {below(d[p, s, m])} of {n}; {span(d[p, s, m])}"
+                 for p in ("peak", "offpeak") for m in ("edge", "edge_plus_entry")]
+        claims.append(("rest", f"| {names[s]} | " + " | ".join(cells) + " |"))
+    return claims
+
+
+def unsupported(readme, claims):
+    """Claims that are not written exactly once in the section where they belong."""
+    first, _, rest = readme.partition("\n| | |\n")
+    sections = {"first": flat(first), "rest": flat(rest)}
+    return [text for where, text in claims if sections[where].count(text) != 1]
+
+
+class SeedSweepClaimTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = README.read_text(encoding="utf-8")
+        cls.claims = sweep_claims(read_csv(OUTPUT / "seed_sweep.csv"))
+
+    def test_every_sweep_claim_is_written_as_the_csv_supports_it(self):
+        self.assertEqual(unsupported(self.readme, self.claims), [])
+
+    def test_flipping_any_one_sign_or_strategy_name_is_caught(self):
+        readme, flipped = flat(self.readme).replace(" | | | ", "\n| | |\n", 1), 0
+        self.assertEqual(unsupported(readme, self.claims), [])
+        for _, text in self.claims:
+            at = readme.index(text)
+            for hit in re.finditer(r"[+−](?=\d)|`[a-z_]+`", text):
+                old = hit.group()
+                new = {"+": MINUS, MINUS: "+"}.get(old) or ("`vsl`" if old == "`rm`" else "`rm`")
+                edited = readme[:at + hit.start()] + new + readme[at + hit.end():]
+                self.assertTrue(unsupported(edited, self.claims), f"{old} -> {new} not caught in: {text}")
+                flipped += 1
+        self.assertGreater(flipped, 60)
+
+    def test_no_document_names_upstream_vsl_as_the_best(self):
+        for path in (README, ROOT / "docs" / "REPRODUCTION.md", RERUN.parent / "comparison.md"):
+            text = flat(path.read_text(encoding="utf-8")).replace("**", "")
+            self.assertNotRegex(text, r"(?i)upstream VSL (\(`vsl_up`\) )?(is|ranks) (the )?(lowest|best|first)",
+                                f"{path.name} ranks upstream VSL first; the sweep does not support it")
+
+    def test_reproduction_notes_repeat_the_same_counts(self):
+        rows = read_csv(OUTPUT / "seed_sweep.csv")
+        notes = flat((ROOT / "docs" / "REPRODUCTION.md").read_text(encoding="utf-8"))
+        n = len(SEEDS)
+        rm = [below(differences(rows, p, "rm", "edge_plus_entry")) for p in ("peak", "offpeak")]
+        up = [below(differences(rows, p, "vsl_up", "edge_plus_entry")) for p in ("peak", "offpeak")]
+        for text in (
+                f"`rm` is the lowest of the six strategies in all {n} seeds of both periods",
+                "`vsl`, `vsl_rm` and `vsl_up_rm` are higher than do-nothing in "
+                f"all {n} seeds of both periods, and `rm` in all {n - rm[1]} off-peak seeds",
+                f"`rm` at peak is higher in {n - rm[0]} of {n} seeds, and `vsl_up` is lower in "
+                f"{up[0]} of {n} at peak and {up[1]} of {n} off-peak",
+                f"ramp metering is higher than do-nothing in all {n - rm[1]} off-peak seeds "
+                f"and in {n - rm[0]} of {n} peak seeds"):
+            self.assertTrue(text in notes, f"docs/REPRODUCTION.md no longer says {text!r}")
+
+
 class DocumentedNumberTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -79,9 +206,33 @@ class DocumentedNumberTests(unittest.TestCase):
             self.assertLess(value, 0, f"{what} is no longer an improvement")
             self.assertQuoted(signed_pct(value, digits), what)
 
-    def test_headline_uses_the_rerun_figure_the_committed_evidence_supports(self):
-        value = change_pct(self.rerun, "peak", "net_total_timeloss_veh_s")
-        self.assertQuoted(f"total time loss {abs(value):.2f}%", "the front-matter headline")
+    def test_the_ramp_metering_table_rows_are_exact(self):
+        for label, period, column, digits in (
+                ("Peak — network total time loss", "peak", "net_total_timeloss_veh_s", 1),
+                ("Peak — weaving average delay", "peak", "avg_delay_s_veh", 1),
+                ("Off-peak — network total time loss", "offpeak", "net_total_timeloss_veh_s", 2),
+                ("Off-peak — weaving average delay", "offpeak", "avg_delay_s_veh", 2)):
+            bold = "**" if period == "peak" else ""
+            old = signed_pct(change_pct(self.historical, period, column), digits)
+            new = signed_pct(change_pct(self.rerun, period, column), 2)
+            self.assertQuoted(f"| {label} | {bold}{old}{bold} | {bold}{new}{bold} |", f"the row {label!r}")
+
+    def test_the_historical_peak_change_keeps_its_sign_wherever_it_is_repeated(self):
+        for column in ("net_total_timeloss_veh_s", "avg_delay_s_veh"):
+            value = change_pct(self.historical, "peak", column)
+            right = signed_pct(value, 1)
+            wrong = right.replace(MINUS, "+")
+            self.assertGreaterEqual(self.readme.count(right), 5)
+            self.assertFalse(wrong in self.readme, f"README.md quotes {wrong}; the CSV gives {right}")
+
+    def test_the_comparison_step_quotes_both_tables(self):
+        def pair(rows, digits):
+            return [signed_pct(change_pct(rows, "peak", c), digits)
+                    for c in ("net_total_timeloss_veh_s", "avg_delay_s_veh")]
+        old, new = pair(self.historical, 1), pair(self.rerun, 2)
+        text = (f"The course table put the peak gain at **{old[0]}** total time loss and **{old[1]}** weaving "
+                f"delay; the September 2026 rerun (seed 42) puts it at **{new[0]}** and **{new[1]}**.")
+        self.assertTrue(text in flat(self.readme), f"README.md no longer says {text!r}")
 
     def test_the_absolute_pairs_behind_both_peak_columns_are_quoted(self):
         """A reader must be able to redo the division, not just read the percentage."""
@@ -102,12 +253,14 @@ class DocumentedNumberTests(unittest.TestCase):
             delay_rm = float(metered["tripinfo_completed_depart_delay_s"])
             self.assertQuoted(f"{delay_base:,.1f} → {delay_rm:,.1f}",
                               f"{period} departure delay")
-            self.assertQuoted(signed_pct((delay_rm - delay_base) / delay_base * 100, digits),
-                              f"{period} departure delay change")
+            change = signed_pct((delay_rm - delay_base) / delay_base * 100, digits)
             loss_base = float(base["net_total_timeloss_veh_s"])
             loss_rm = float(metered["net_total_timeloss_veh_s"])
             combined = ((loss_rm + delay_rm) - (loss_base + delay_base)) / (loss_base + delay_base) * 100
-            self.assertQuoted(signed_pct(combined, 1), f"{period} combined change")
+            both = signed_pct(combined, 1)
+            text = (f"{delay_base:,.1f} → {delay_rm:,.1f} veh-s ({change})"
+                    + (f"; the two together rise {both}." if period == "peak" else f", {both} combined."))
+            self.assertTrue(text in flat(self.readme), f"README.md no longer says {text!r}")
 
     def test_clearance_time_and_throughput_proxy(self):
         base = self.rerun[("peak", "base")]
@@ -120,51 +273,12 @@ class DocumentedNumberTests(unittest.TestCase):
         self.assertLess(throughput, 0)
         self.assertQuoted(f"falls {abs(throughput):.2f}%", "peak throughput proxy")
 
-    def test_ramp_metering_is_the_best_of_the_six_on_edge_time_loss(self):
-        """The README claims a ranking, not only a percentage, on edge time loss."""
-        for label, rows in (("historical", self.historical), ("rerun", self.rerun)):
-            for period in ("peak", "offpeak"):
-                loss = {scenario: float(rows[(period, scenario)]["net_total_timeloss_veh_s"])
-                        for scenario in SCENARIOS}
-                self.assertEqual(min(loss, key=loss.get), "rm",
-                                 f"{label} {period}: ramp metering is no longer the best")
-                self.assertGreater(loss["vsl"], loss["base"],
-                                   f"{label} {period}: in-section VSL is no longer worse than base")
-                self.assertGreater(loss["vsl_rm"], loss["rm"],
-                                   f"{label} {period}: VSL+RM is no longer worse than RM alone")
-
-    def test_the_ranking_flips_once_entry_delay_is_counted(self):
-        """Edge time loss + departure delay: upstream VSL lowest, RM above base.
-
-        This is the measure under which the headline ranking reverses, so the
-        README has to state it next to the edge-only ranking, with the numbers.
-        """
-        for period, digits in (("peak", 1), ("offpeak", 1)):
-            total = {s: float(self.rerun[(period, s)]["net_total_timeloss_veh_s"])
-                     + float(self.rerun[(period, s)]["tripinfo_completed_depart_delay_s"])
-                     for s in SCENARIOS}
-            self.assertEqual(min(total, key=total.get), "vsl_up",
-                             f"{period}: upstream VSL is no longer lowest on edge + entry delay")
-            self.assertGreater(total["rm"], total["base"],
-                               f"{period}: ramp metering is no longer above base on edge + entry delay")
-            self.assertQuoted(f"{total['vsl_up']:,.1f} vs base {total['base']:,.1f} veh-s",
-                              f"{period} upstream VSL vs base, edge + entry")
-            self.assertQuoted(signed_pct((total["vsl_up"] - total["base"]) / total["base"] * 100, digits),
-                              f"{period} upstream VSL change, edge + entry")
-            loss_rm = float(self.rerun[(period, "rm")]["net_total_timeloss_veh_s"])
-            self.assertQuoted(f"`rm` ({loss_rm:,.1f} veh-s)", f"{period} lowest edge time loss")
-        self.assertQuoted("the ranking flips", "the first-screen statement that the ranking flips")
-
-    def test_combined_delay_file_matches_the_readme_ranking(self):
-        """combined_delay.csv is what the README links to; its ranks must agree."""
-        path = RERUN.parent / "combined_delay.csv"
-        with path.open(encoding="utf-8", newline="") as handle:
-            rows = list(csv.DictReader(handle))
+    def test_ramp_metering_is_the_lowest_of_the_six_on_edge_time_loss(self):
+        """The README says so for the course table too; the sweep claims cover the rerun."""
         for period in ("peak", "offpeak"):
-            mine = {r["scenario"]: r for r in rows if r["period"] == period}
-            self.assertEqual(mine["rm"]["edge_rank"], "1")
-            self.assertEqual(mine["vsl_up"]["combined_rank"], "1")
-            self.assertGreater(float(mine["rm"]["combined_vs_base_pct"]), 0)
+            loss = {s: float(self.historical[(period, s)]["net_total_timeloss_veh_s"]) for s in SCENARIOS}
+            self.assertEqual(min(loss, key=loss.get), "rm",
+                             f"historical {period}: ramp metering is no longer the lowest")
 
     def test_capacity_is_recomputed_from_the_tally_workbook(self):
         result = analyse(ROOT / "data" / "counts" / "peak_merge.xlsx")

@@ -18,17 +18,15 @@ def combined_rows(new):
     `net_total_timeloss_veh_s` only sees vehicles once they are on a modelled
     edge. Ramp metering holds vehicles at the entry, so its edge saving is
     partly a transfer into `tripinfo_completed_depart_delay_s`. Both columns
-    are already in summary.csv; this adds them and ranks the six strategies
-    under each measure, so the ranking a reader sees does not depend on which
-    of the two columns they happened to look at.
+    are already in summary.csv; this adds them and gives the difference against
+    do-nothing under each measure. It does not rank the strategies: one run is one
+    seed, and seed_sweep.py shows that some of these signs change with the seed.
     """
     rows = []
     for period in ("peak", "offpeak"):
         edge = {s: float(new[(period, s)][EDGE]) for s in SCENARIOS}
         entry = {s: float(new[(period, s)][ENTRY]) for s in SCENARIOS}
         combined = {s: round(edge[s] + entry[s], 2) for s in SCENARIOS}
-        edge_rank = {s: i + 1 for i, s in enumerate(sorted(SCENARIOS, key=edge.get))}
-        combined_rank = {s: i + 1 for i, s in enumerate(sorted(SCENARIOS, key=combined.get))}
         for s in SCENARIOS:
             rows.append({
                 "period": period, "scenario": s,
@@ -36,7 +34,6 @@ def combined_rows(new):
                 "combined_veh_s": combined[s],
                 "edge_vs_base_pct": round(100 * (edge[s] / edge["base"] - 1), 2),
                 "combined_vs_base_pct": round(100 * (combined[s] / combined["base"] - 1), 2),
-                "edge_rank": edge_rank[s], "combined_rank": combined_rank[s],
             })
     return rows
 
@@ -74,21 +71,14 @@ def compare(output, quiet=False):
     lines += ["", "## New run: edge time loss plus entry delay", "",
               "The table above, like the historical one, counts only time lost on modelled edges. "
               "Vehicles held before entry (ramp metering's queue) appear in tripinfo `departDelay` instead. "
-              "Rank 1 is the lowest of the six strategies in that period. This is one run with one seed; "
-              "the seed and simulator version are in run_manifest.json and each provenance.json.", "",
-              "| Period | Scenario | Edge time loss (veh-s) | Entry delay (veh-s) | Edge + entry (veh-s) | Edge vs base | Edge + entry vs base | Rank, edge | Rank, edge + entry |",
-              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+              "This is one run with one seed (see run_manifest.json), so it does not rank the strategies. "
+              "Which of these signs hold over six seeds is in ../seed-sweep-2026-12-23/summary.md.", "",
+              "| Period | Scenario | Edge time loss (veh-s) | Entry delay (veh-s) | Edge + entry (veh-s) | Edge vs base | Edge + entry vs base |",
+              "|---|---|---:|---:|---:|---:|---:|"]
     for row in combined:
         lines.append(f"| {row['period']} | {row['scenario']} | {row['edge_time_loss_veh_s']:,.1f} | "
                      f"{row['entry_delay_veh_s']:,.1f} | {row['combined_veh_s']:,.1f} | "
-                     f"{row['edge_vs_base_pct']:+.2f}% | {row['combined_vs_base_pct']:+.2f}% | "
-                     f"{row['edge_rank']} | {row['combined_rank']} |")
-    for period in ("peak", "offpeak"):
-        mine = [r for r in combined if r["period"] == period]
-        best_edge = min(mine, key=lambda r: r["edge_rank"])["scenario"]
-        best_combined = min(mine, key=lambda r: r["combined_rank"])["scenario"]
-        lines.append("")
-        lines.append(f"{period}: lowest edge time loss `{best_edge}`; lowest edge + entry `{best_combined}`.")
+                     f"{row['edge_vs_base_pct']:+.2f}% | {row['combined_vs_base_pct']:+.2f}% |")
     lines += ["", "The numerical disagreement remains unresolved. No thresholds or demand inputs were tuned to match the old table.",
               "See ../../docs/REPRODUCTION.md for provenance, input equivalence, simulator version and the legacy metric definitions.", ""]
     with (output / "historical_comparison.csv").open("w", encoding="utf-8", newline="") as handle:
