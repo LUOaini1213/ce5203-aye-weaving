@@ -1,0 +1,32 @@
+{
+  "sumo_version": "SUMO 1.24.0",
+  "seeds": [
+    42,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "parameters_except_seed": {
+    "end": 5400.0,
+    "step": 0.5,
+    "control_period": 30.0,
+    "vsl_threshold": 0.15,
+    "rm_threshold": 0.2,
+    "release_ratio": 0.7,
+    "free_speed": 25.0,
+    "vsl_speed": 12.0,
+    "time_to_teleport": 120.0,
+    "report_weaving_length": 373.01
+  },
+  "sha256_lf": {
+    "scripts/sumo/run_scenarios.py": "70910c77d9df5c6bc2f775e46d19c436748eb5219d0f739377fcf10e7eb09d61",
+    "scripts/sumo/control.py": "c87040fadbd0bad14dd42e272da62ef10c882e86580ce02d0a391f8c3718ca0f",
+    "scripts/sumo/metrics.py": "eb908396dfa49289c5f81b686fa06f296cb5deee1f79d3b988db3a63f751bd7b",
+    "sumo/peak/aye_bottleneck_net.xml": "d1848c48f22ace5438ffa3cd58863b615d7920024f047920e060ea42dff20872",
+    "sumo/peak/peak_demand_rou.xml": "d05d8a0a317ad4673a1a379f0f1433b8aee6912e3e471c32770474ffe6d791ec",
+    "sumo/offpeak/aye_bottleneck_net.xml": "5b80c5406485b4fcadd9b12e09a92bc4b4fccc5383c355ea5a196da86dde978b",
+    "sumo/offpeak/offpeak_demand_rou.xml": "8a01b7197b47ec890cd42b77d68eef05ffec50001f713988c50731342da4a0fd"
+  }
+}

@@ -3,17 +3,42 @@
 **Analysis and Mitigation of the AYE Westbound Weaving Bottleneck**  
 NUS CE5203 *Traffic Flow and Control* — Course Project (Spring 2026) · Group 12
 
+- **Built:** a YOLOv11 line-counting pipeline for four points on the AYE westbound
+  weaving section (Exit 9 → Exit 11, ≈373 m), a SUMO network calibrated to those
+  counts, and the course's VSL / ramp-metering (RM) controller, recovered from the
+  submission archive and rerun in September 2026 as 12 scenarios with control
+  traces and SHA-256-hashed raw XML: peak and off-peak × do-nothing, RM (`rm`), VSL
+  in the section (`vsl`) or upstream of it (`vsl_up`), and each VSL with RM (`vsl_rm`,
+  `vsl_up_rm`).
+- **Holds in all 6 seeds (42 and 1–5), edge time loss only:** ramp metering (`rm`) has
+  the lowest edge time loss of the six strategies in both periods: −55.0% to −48.3%
+  against do-nothing at peak, −38.1% to −28.6% off-peak.
+- **Holds in all 6 seeds, once entry delay is added:** no strategy beats do-nothing in
+  every seed, in either period. `vsl`, `vsl_rm` and `vsl_up_rm` are worse than
+  do-nothing in every seed of both periods, and `rm` is worse in every off-peak seed
+  (+61.6% to +169.9%): vehicles it holds before entry lose more time than it saves.
+- **Does not hold across seeds:** with entry delay added, `rm` at peak is worse than
+  do-nothing in 5 of 6 seeds (−5.6% to +33.2%), and upstream VSL (`vsl_up`) is better
+  in only 3 of 6 seeds at peak (−5.9% to +5.0%) and 2 of 6 off-peak (−12.8% to
+  +58.7%). So no best strategy is named on that measure.
+- **Limits:** six seeds on one simulator version (SUMO 1.24.0); the original
+  course table (RM −22.7% time loss, −7.7% weaving delay) does not reproduce; the
+  ≈5,060 veh/h field figure is a mean flow from tallies that predate a
+  counting-code fix and were not recounted.
+
 | | |
 |---|---|
-| **Site** | Singapore AYE westbound, Exit 9 → Exit 11 (≈373 m weaving section) |
 | **Pipeline** | Field video → **YOLOv11** counts/speeds → **SUMO** microsimulation → VSL / RM / VSL+RM |
-| **Result you can re-run** | Peak ramp metering cuts network **total time loss 54.98%** in the committed September 2026 run — twelve scenarios, per-file SHA-256, verified by one command below. Edge time loss only: entry delay rises at the same time, see [Results](#results) |
-| **Original course table** | The same comparison read **−22.7%** total time loss and **−7.7%** weaving delay. The rerun does not reproduce those numbers |
-| **Report** | [latex/report.tex](latex/report.tex) |
+| **Seed sweep, both measures** | [summary.md](results/seed-sweep-2026-12-23/summary.md) and [seed_sweep.csv](results/seed-sweep-2026-12-23/seed_sweep.csv): 6 seeds × 12 scenarios, checked by `seed_sweep.py --check` |
+| **Seed 42 run with raw XML** | [comparison.md](results/reproduction-2026-09-12/comparison.md) and [combined_delay.csv](results/reproduction-2026-09-12/combined_delay.csv), regenerated and diffed by `compare_history.py --check` |
+| **Historical course report** | [latex/report.tex](latex/report.tex) (26 April 2026). Kept unchanged: its −22.7% and its "ramp metering alone" recommendation predate the rerun; see [what did not hold up](docs/REPRODUCTION.md#new-result-versus-the-historical-claim) |
+| **Environment** | Python 3.11 (CI: Linux and Windows); SUMO 1.24.0 for simulation (`pip install eclipse-sumo==1.24.0 traci==1.24.0` or an Eclipse SUMO install) |
 
 > Course group project. Public mirror for portfolio / reproducibility.  
 > Contributors: Leong Sio Kuan · **Luo Wenjie** · Wang Xu · Zhao Jiaqing  
 > **My part (Luo Wenjie):** the YOLOv11 counting pipeline (`scripts/vision/line_counting.py` and `scripts/vision/yolo_line_count.py`, the four-point tallies in `data/counts/`) and the SUMO side: network build, demand and speed calibration, and the 12 scenario runs behind `results/`. Site selection, capacity analysis and the report were joint work.
+
+## Provenance and verification
 
 **12 September 2026: the original control runner was recovered from the course submission archive.**
 All six strategies can now be simulated for both demand periods, with control
@@ -23,10 +48,17 @@ results are [compared explicitly](results/reproduction-2026-09-12/comparison.md)
 [Recovery details and metric limitations](docs/REPRODUCTION.md) ·
 [![SUMO reproduction](https://github.com/LUOaini1213/ce5203-aye-weaving/actions/workflows/sumo-reproduction.yml/badge.svg)](https://github.com/LUOaini1213/ce5203-aye-weaving/actions/workflows/sumo-reproduction.yml)
 
-That badge covers the committed evidence, not only a throwaway run: CI
-recomputes the SHA-256 of the twelve scenarios' raw outputs, checks
-`summary.csv` against their `metrics.json`, recomputes the numbers quoted in
-this file, and then simulates all twelve scenarios again from scratch.
+What that badge covers: CI recomputes the SHA-256 of the twelve scenarios' raw
+outputs, checks `summary.csv` against their `metrics.json`, regenerates the
+derived comparison files and recomputes the numbers quoted in this file. With
+SUMO 1.24.0 pinned from PyPI, it then re-simulates peak `base`, `rm` and `vsl_up`
+over the full 5,400 s horizon at the original thresholds and requires them to
+match the committed seed 42 run within 2% and to keep that run's two ramp-metering
+signs (`check_rerun.py`). The six-seed sweep (about 25 minutes of simulation) is not
+re-simulated in CI: CI checks that its tables follow from its CSV, that its seed 42
+rows equal the committed run, and that the controls and inputs have not changed since. The other nine scenarios are re-simulated only as a 120 s
+integration smoke test with both thresholds lowered so every controller fires;
+that run checks the software, not the result.
 
 ```bash
 # Verify the committed evidence: ~1 s, standard library only, no SUMO needed.
@@ -34,13 +66,29 @@ this file, and then simulates all twelve scenarios again from scratch.
 # twelve metrics.json files. CI runs this same command on every push.
 python scripts/sumo/check_run.py results/reproduction-2026-09-12 --require-complete
 
+# Regenerate-and-diff the derived comparison files.
+python scripts/sumo/compare_history.py results/reproduction-2026-09-12 --check
+
+# Check the committed seed sweep; without --check it reruns all 72 simulations.
+python scripts/sumo/seed_sweep.py --check
+
 # Produce a new run of your own (this one needs SUMO).
 python scripts/sumo/run_scenarios.py --all --jobs 2 --output runs/full --compress-xml
 python scripts/sumo/check_run.py runs/full --require-complete
 python scripts/sumo/compare_history.py runs/full
+
+# Or re-simulate only a few seed 42 scenarios and compare them with
+# the committed run (about 30 s each; this is what CI does).
+python scripts/sumo/run_scenarios.py --period peak --scenario base --output runs/full-base --compress-xml
+python scripts/sumo/run_scenarios.py --period peak --scenario rm --output runs/full-rm --compress-xml
+python scripts/sumo/check_rerun.py runs/full-base runs/full-rm
 ```
 
-Simulation requires SUMO and TraCI tools (`SUMO_HOME` or `--sumo-binary`). Uses the
+Simulation requires SUMO and TraCI tools (`SUMO_HOME` or `--sumo-binary`). The
+build CI uses is the PyPI one: `pip install eclipse-sumo==1.24.0 traci==1.24.0`,
+then point `SUMO_HOME` at `python -c "import sumo; print(sumo.SUMO_HOME)"`. With
+it, peak `base`, `rm` and `vsl_up` re-simulated on 3 November 2026, on Windows and
+on the Linux CI runner, matched the committed run exactly (CI requires 2%). Uses the
 recovered 0.5-second step, seed 42 and 0.15/0.20 occupancy thresholds. No model or
 dataset download is needed; the published network and demand files are sufficient.
 
@@ -50,17 +98,19 @@ dataset download is needed; the published network and demand files are sufficien
 
 1. **Identify** a recurring weaving bottleneck on AYE WB (on-ramp merge vs off-ramp diverge).
 2. **Measure** peak (46 min recorded, 43 valid) and off-peak (62 recorded, 60 valid) demand with a **YOLOv11** multi-line counting pipeline at four points.
-3. **Estimate** weaving-section capacity ≈ **5,060 veh/h** from field counts
-   (`python scripts/counts/capacity_from_counts.py` re-derives it from the tally
-   workbook: 3,627 veh over 43 min = 5,060.9 veh/h).
+3. **Estimate** weaving-section capacity from field counts as the observed mean flow,
+   ≈ **5,060 veh/h** (`python scripts/counts/capacity_from_counts.py` re-derives it
+   from the tally workbook: 3,627 veh over 43 min = 5,060.9 veh/h). It is an average
+   over the survey, not a measured queue-discharge capacity; see [Results](#results).
 4. **Calibrate** a SUMO network to YOLO-derived demand/speeds.
 5. **Evaluate** control strategies over **12 runs**: Variable Speed Limit (VSL), Ramp Metering (RM), VSL+RM, plus upstream VSL placement, under peak and off-peak demand.
-6. **Same ranking in both runs:** ramp metering alone (occupancy threshold ≈20%
-   downstream) has the lowest network total time loss of all six strategies, in
-   both demand periods and in both tables. The original course table put the peak
-   gain at **−22.7%** total time loss and **−7.7%** weaving delay; the September
-   2026 rerun puts it at **−54.98%** and **−54.81%** — and shows the queue moving
-   to the network entry. Both tables are in `results/`, side by side.
+6. **Compare** each strategy with do-nothing. On edge time loss alone, ramp metering is
+   the lowest of the six in both demand periods, in the original course table and in
+   all six seeds of the rerun. The course table put the peak gain at **−22.7%** total
+   time loss and **−7.7%** weaving delay; the September 2026 rerun (seed 42) puts it at
+   **−54.98%** and **−54.81%**. Adding the entry delay of vehicles held back by the
+   meter (rerun only; the historical table has no such column) removes that advantage
+   off-peak in every seed and at peak in 5 of 6. See [Results](#results).
 
 ---
 
@@ -68,8 +118,8 @@ dataset download is needed; the published network and demand files are sufficien
 
 ```text
 docs/                 Runner recovery and reproduction notes (group report PDF not published)
-sumo/peak/            Peak demand network + routes + sample outputs
-sumo/offpeak/         Off-peak demand network + routes + sample outputs
+sumo/peak/            Peak network + routes + standalone 0.1 s base-case outputs
+sumo/offpeak/         Off-peak network + routes + standalone 0.1 s base-case outputs
 scripts/vision/       Counting-line geometry (line_counting.py) + the YOLO runner
 scripts/sumo/         Recovered VSL / RM controls, twelve-scenario runner and verification
 scripts/counts/       Re-derives the empirical capacity from the tally workbook
@@ -77,7 +127,7 @@ scripts/latex/        Generates latex/data_macros.tex from the historical CSV
 scripts/analysis/     Optional React dashboards (figure generation lives in latex/make_figures.py)
 tests/                Regression tests; CI runs them before installing SUMO
 data/counts/          Aggregated count tables (xlsx) used for demand
-results/              Historical tables + separately identified September 2026 rerun
+results/              Historical tables + September 2026 rerun (seed 42, raw XML) + six-seed sweep
 latex/                Report source + figures
 ```
 
@@ -157,7 +207,7 @@ python -m unittest discover -s tests -v
 
 ## Results
 
-Ramp metering versus do-nothing, in the two tables this repository holds. The
+Ramp metering versus do-nothing, in the course table and the committed seed 42 rerun. The
 left column is the original course table; the right one is the run that ships
 with control traces, raw XML and per-file hashes, and that the command at the
 top of this page verifies.
@@ -173,26 +223,50 @@ Both peak columns are arithmetic on the CSVs, for `peak,base` against `peak,rm`:
 historically `net_total_timeloss_veh_s` 143,396.6 → 110,833.5 and `avg_delay_s_veh`
 11.89 → 10.97; in the rerun 183,708.2 → 82,697.5 and 21.2 → 9.58.
 
-In both tables, in-section VSL alone is worse than doing nothing, and combining
-it with ramp metering is worse than ramp metering alone.
+**Six seeds, both measures.** The twelve scenarios were rerun for seeds 42 and 1–5
+(23 December 2026, SUMO 1.24.0, same thresholds). Each cell compares a strategy with
+the do-nothing run of the same seed: in how many of the 6 seeds it is lower, then the
+range over the seeds.
+
+| Strategy | Peak, edge time loss | Peak, edge + entry delay | Off-peak, edge time loss | Off-peak, edge + entry delay |
+|---|---|---|---|---|
+| `vsl` | lower in 2 of 6; −2.8% to +5.2% | lower in 0 of 6; +65.7% to +96.6% | lower in 0 of 6; +34.6% to +54.7% | lower in 0 of 6; +229.1% to +386.3% |
+| `vsl_up` | lower in 2 of 6; −3.2% to +11.1% | lower in 3 of 6; −5.9% to +5.0% | lower in 2 of 6; −6.2% to +32.3% | lower in 2 of 6; −12.8% to +58.7% |
+| `rm` | lower in 6 of 6; −55.0% to −48.3% | lower in 1 of 6; −5.6% to +33.2% | lower in 6 of 6; −38.1% to −28.6% | lower in 0 of 6; +61.6% to +169.9% |
+| `vsl_rm` | lower in 3 of 6; −3.8% to +3.1% | lower in 0 of 6; +66.9% to +100.4% | lower in 1 of 6; −6.5% to +25.1% | lower in 0 of 6; +287.4% to +443.5% |
+| `vsl_up_rm` | lower in 6 of 6; −51.3% to −36.5% | lower in 0 of 6; +1.8% to +29.1% | lower in 6 of 6; −20.4% to −7.4% | lower in 0 of 6; +180.8% to +296.4% |
+
+Read across a row: only `rm` and `vsl_up_rm` lower edge time loss in every seed, and
+neither keeps that gain in every seed once entry delay is counted. Nothing in the two
+edge + entry columns is lower in 6 of 6. At seed 42 alone `vsl_up` had the lowest
+edge + entry total in both periods (−5.9% and −12.8%); seeds 1, 4 and 5 reverse both
+signs, so that result is not used here. Six seeds show whether a sign repeats; they
+are not a significance test. Per-seed values are in
+[summary.md](results/seed-sweep-2026-12-23/summary.md).
 
 **What that percentage measures.** `net_total_timeloss_veh_s` sums the edgeData
 `timeLoss` of the modelled edges. Ramp metering holds vehicles at the entry,
 where they are not yet on a modelled edge, so part of the saving is a transfer
-rather than a reduction. In the same rerun, peak `tripinfo_completed_depart_delay_s`
+rather than a reduction. In the seed 42 rerun, peak `tripinfo_completed_depart_delay_s`
 rises 645,635.7 → 868,079.7 veh-s (+34.5%); the two together rise +14.6%. Off-peak
 the transfer dominates: 86,202.4 → 439,107.9 veh-s (+409.4%), +141.2% combined.
-The peak network also clears 300 s later (3,503 → 3,803 s) and the flow proxy
+Entry delay under `rm` is higher than under do-nothing in all 6 seeds of both
+periods (peak +7.0% to +60.7%, off-peak +202.6% to +593.5%).
+At seed 42 the peak network also clears 300 s later (3,503 → 3,803 s) and the flow proxy
 `throughput_veh_h` falls 7.95%. Every one of these numbers is a division on the
-two committed CSVs, and `tests/test_documented_numbers.py` recomputes them.
+committed CSVs, and `tests/test_documented_numbers.py` recomputes them.
 
 Capacity (field): weaving section ≈ **5,060 veh/h** — 3,627 veh counted over
 43 min (2,348 mainline + 1,279 merge), re-derived from the workbook by
-`scripts/counts/capacity_from_counts.py`. Those tallies were produced by the
-counting code as it stood before the `point_on_segment` fix in this repository
-and have not been recounted, because the source video is not here;
-[data/counts/README.md](data/counts/README.md) sets out which of the eight
-counting lines that predicate affected.
+`scripts/counts/capacity_from_counts.py`. Four things limit it. It is the mean
+flow over the survey, not a flow measured while the section was discharging a
+queue. The workbook divides by 43 minutes although only 42 one-minute rows hold
+data; over those 42 rows the same total gives 5,181.4 veh/h, and the script prints
+both. Row 1 of the sheet notes that this merge-point tally is less accurate than
+the exit tally. And the tallies were produced by the counting code as it stood
+before the `point_on_segment` fix in this repository and have not been recounted,
+because the source video is not here; [data/counts/README.md](data/counts/README.md)
+sets out which of the eight counting lines that predicate affected.
 
 ---
 
@@ -207,12 +281,13 @@ Westbound Weaving Bottleneck. CE5203 Traffic Flow and Control, NUS, 2026.
 
 ---
 
-## License
+## Licence and report
 
-Coursework released for **educational / portfolio** use.  
-Do not redistribute raw field videos or third-party lecture slides.  
-SUMO is under EPL-2.0; YOLO/Ultralytics under their respective licenses.
-
-## Report and licence
-
-The compiled group report PDF has been removed from this repository because it carried the four authors' student IDs; the LaTeX source under `latex/` is kept with the IDs removed. The PDF is available on request. `LICENSE` (MIT) covers the scripts and SUMO configs I wrote; the report source remains the joint work of Group 12.
+- `LICENSE` (MIT) covers the scripts and SUMO configs I wrote; the report source
+  under `latex/` remains the joint work of Group 12 and is not covered by it.
+- Coursework released for **educational / portfolio** use. Do not redistribute raw
+  field videos or third-party lecture slides.
+- SUMO is under EPL-2.0; YOLO/Ultralytics under their respective licences.
+- The compiled group report PDF has been removed from this repository because it
+  carried the four authors' student IDs; the LaTeX source under `latex/` is kept
+  with the IDs removed. The PDF is available on request.
